@@ -9,14 +9,16 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf-autotable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 <link rel="stylesheet" href="./css/style.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css" />
 </head>
 <body>
 
 <div id="splash">
   <div class="splash-boxes"><span></span><span></span><span></span></div>
+  <div class="splash-welcome">¡Bienvenido a App de Reposición!</div>
+  <div class="splash-bar"><div id="splash-bar-fill"></div></div>
   <div class="splash-text">Cargando góndola...</div>
 </div>
 
@@ -187,6 +189,7 @@
           <option value="comida">Comida</option>
           <option value="bebida">Bebida</option>
           <option value="limpieza">Limpieza</option>
+          <option value="fiambreria">Fiambrería</option>
         </select>
       </div>
       <div>
@@ -264,5 +267,6 @@
 
 <script src="./java/qr.js"></script>
 <script src="./java/script.js"></script>
+
 </body>
 </html>

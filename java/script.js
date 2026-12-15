@@ -1,11 +1,10 @@
-
 (function () {
   "use strict";
 
   // ---------- state ----------
   var products = {}; // barcode -> {barcode,name,sector,gondolaQty,depositoQty,expiry,updatedAt}
   var activeSector = "todos";
-  var SECTOR_LABEL = { comida: "Comida", bebida: "Bebida", limpieza: "Limpieza" };
+  var SECTOR_LABEL = { comida: "Comida", bebida: "Bebida", limpieza: "Limpieza", fiambreria: "Fiambrería" };
   var db = null;
   var html5Qr = null;
   var scanning = false;
@@ -16,6 +15,7 @@
   var alertDays = 30;
   var logoDataUrl = null;
   var splashShownAt = Date.now();
+  var SPLASH_MIN = 2500; // tiempo mínimo de la pantalla de bienvenida (ms)
 
   var LOCAL_KEY = "control-gondola:data";
   var LOGO_KEY = "control-gondola:logo";
@@ -31,10 +31,6 @@
   }
   function vibrate() { try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {} }
   function sanitizeId(code) { return String(code).trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120); }
-  function money(n) {
-    n = Number(n) || 0;
-    return "$" + n.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
 
   function saveLocal() { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(products)); } catch (e) {} }
   function loadLocal() {
@@ -92,8 +88,8 @@
   });
 
   // ---------- render ----------
-  var SECTOR_IDS = ["todos", "comida", "bebida", "limpieza"];
-  var SECTOR_MENU_LABEL = { todos: "Todos", comida: "Comida", bebida: "Bebida", limpieza: "Limpieza" };
+  var SECTOR_IDS = ["todos", "comida", "bebida", "limpieza", "fiambreria"];
+  var SECTOR_MENU_LABEL = { todos: "Todos", comida: "Comida", bebida: "Bebida", limpieza: "Limpieza", fiambreria: "Fiambrería" };
 
   function renderSectorTabs() {
     // acordeón (celular)
@@ -148,7 +144,7 @@
   }
   document.getElementById("nav-search-btn").addEventListener("click", toggleSearch);
 
-  // ---------- menú del nav (celular) ----------
+  // ---------- menú del nav (celular / tablet) ----------
   function closeNavMenu() {
     document.getElementById("nav-menu-panel").classList.remove("open");
     document.getElementById("accordion-body").classList.remove("open");
@@ -204,10 +200,10 @@
     document.getElementById("stat-units").textContent = totalUnits;
 
     items.sort(function (a, b) {
-      var da = daysUntil(a.expiry), db = daysUntil(b.expiry);
-      if (da !== null && db !== null && da !== db) return da - db;
-      if (da !== null && db === null) return -1;
-      if (da === null && db !== null) return 1;
+      var da = daysUntil(a.expiry), dbb = daysUntil(b.expiry);
+      if (da !== null && dbb !== null && da !== dbb) return da - dbb;
+      if (da !== null && dbb === null) return -1;
+      if (da === null && dbb !== null) return 1;
       return (b.updatedAt || 0) - (a.updatedAt || 0);
     });
 
@@ -276,9 +272,13 @@
     return q;
   }
 
+  // La base compartida solo existe dentro de Claude; fuera de ahí la app funciona en modo local.
   async function initDb() {
-    try { db = await claude.use("db"); } catch (e) { db = null; }
     var tag = document.getElementById("synctag");
+    try {
+      if (typeof claude === "undefined") throw new Error("sin claude");
+      db = await claude.use("db");
+    } catch (e) { db = null; }
     if (!db) { tag.textContent = "local"; return; }
     tag.textContent = "sincronizado";
     try {
@@ -495,14 +495,22 @@
     if (state === "proximo") return formatDate(p.expiry) + " (en " + d + "d)";
     return formatDate(p.expiry);
   }
+  // El PDF usa fuentes estándar: reemplazamos caracteres que pueden salir mal
+  function pdfText(s) {
+    return String(s === undefined || s === null ? "" : s)
+      .replace(/[—–]/g, "-")
+      .replace(/[“”]/g, '"')
+      .replace(/[‘’]/g, "'")
+      .replace(/[^\x20-\x7E\u00A0-\u00FF]/g, "");
+  }
 
   function sortedProducts() {
     var items = Object.keys(products).map(function (k) { return products[k]; });
     items.sort(function (a, b) {
-      var da = daysUntil(a.expiry), db = daysUntil(b.expiry);
-      if (da !== null && db !== null && da !== db) return da - db;
-      if (da !== null && db === null) return -1;
-      if (da === null && db !== null) return 1;
+      var da = daysUntil(a.expiry), dbb = daysUntil(b.expiry);
+      if (da !== null && dbb !== null && da !== dbb) return da - dbb;
+      if (da !== null && dbb === null) return -1;
+      if (da === null && dbb !== null) return 1;
       return (a.name || "").localeCompare(b.name || "", "es");
     });
     return items;
@@ -555,85 +563,94 @@
   }
 
   async function downloadPdf() {
-    if (typeof window.jspdf === "undefined") { toast("No se pudo cargar el generador de PDF."); return; }
-    var items = sortedProducts();
-    var jsPDF = window.jspdf.jsPDF;
-    var doc = new jsPDF();
-    var titleX = 14, titleY = 18, cursorY = 32;
+    if (!window.jspdf || !window.jspdf.jsPDF) { toast("No se pudo cargar el generador de PDF. Revisá la conexión y recargá."); return; }
+    try {
+      var items = sortedProducts();
+      var doc = new window.jspdf.jsPDF();
+      if (typeof doc.autoTable !== "function") { toast("No se pudo cargar la tabla del PDF. Revisá la conexión y recargá."); return; }
+      var titleX = 14, titleY = 18, cursorY = 32;
 
-    if (logoDataUrl) {
-      try {
-        var size = await loadImageSize(logoDataUrl);
-        var maxW = 26, maxH = 16, scale = Math.min(maxW / size.width, maxH / size.height);
-        var w = size.width * scale, h = size.height * scale;
-        doc.addImage(logoDataUrl, imageFormat(logoDataUrl), 14, 10, w, h);
-        titleX = 14 + w + 8; titleY = 10 + h / 2 + 3; cursorY = Math.max(32, 10 + h + 10);
-      } catch (e) { console.error("logo render failed", e); }
-    }
-
-    doc.setFontSize(16); doc.text("Control de góndola", titleX, titleY);
-    doc.setFontSize(9); doc.setTextColor(110);
-    doc.text("Generado: " + fechaHoy() + "  ·  alerta: " + alertDays + " días", titleX, titleY + 7);
-    doc.setTextColor(0);
-
-    function colorCellByStatus(data, statuses) {
-      if (data.section === "body") {
-        var st = statuses[data.row.index];
-        if (st === "vencido") { data.cell.styles.textColor = [167, 64, 47]; data.cell.styles.fontStyle = "bold"; }
-        else if (st === "proximo") { data.cell.styles.textColor = [156, 94, 20]; }
+      if (logoDataUrl) {
+        try {
+          var size = await loadImageSize(logoDataUrl);
+          var maxW = 26, maxH = 16, scale = Math.min(maxW / size.width, maxH / size.height);
+          var w = size.width * scale, h = size.height * scale;
+          doc.addImage(logoDataUrl, imageFormat(logoDataUrl), 14, 10, w, h);
+          titleX = 14 + w + 8; titleY = 10 + h / 2 + 3; cursorY = Math.max(32, 10 + h + 10);
+        } catch (e) { console.error("logo render failed", e); }
       }
-    }
 
-    var vencidos = items.filter(function (p) { return expiryState(p.expiry) === "vencido"; });
-    var proximos = items.filter(function (p) { return expiryState(p.expiry) === "proximo"; });
-    if (vencidos.length || proximos.length) {
-      var alertItems = vencidos.concat(proximos);
-      var alertStatuses = alertItems.map(function (p) { return expiryState(p.expiry); });
-      var alertBody = alertItems.map(function (p) { return [p.barcode, p.name || "", expiryCellText(p)]; });
-      doc.setFontSize(11); doc.setFont(undefined, "bold"); doc.setTextColor(167, 64, 47);
-      doc.text("⚠ Alertas de vencimiento (" + alertItems.length + ")", 14, cursorY);
-      doc.setTextColor(0); doc.setFont(undefined, "normal");
+      doc.setFont("helvetica", "bold"); doc.setFontSize(16); doc.text("Control de góndola", titleX, titleY);
+      doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(110);
+      doc.text(pdfText("Generado: " + fechaHoy() + "  |  alerta: " + alertDays + " días"), titleX, titleY + 7);
+      doc.setTextColor(0);
+
+      var colorCellByStatus = function (data, statuses) {
+        if (data.section === "body") {
+          var st = statuses[data.row.index];
+          if (st === "vencido") { data.cell.styles.textColor = [167, 64, 47]; data.cell.styles.fontStyle = "bold"; }
+          else if (st === "proximo") { data.cell.styles.textColor = [156, 94, 20]; }
+        }
+      };
+
+      var vencidos = items.filter(function (p) { return expiryState(p.expiry) === "vencido"; });
+      var proximos = items.filter(function (p) { return expiryState(p.expiry) === "proximo"; });
+      if (vencidos.length || proximos.length) {
+        var alertItems = vencidos.concat(proximos);
+        var alertStatuses = alertItems.map(function (p) { return expiryState(p.expiry); });
+        var alertBody = alertItems.map(function (p) { return [pdfText(p.barcode), pdfText(p.name), pdfText(expiryCellText(p))]; });
+        doc.setFontSize(11); doc.setFont("helvetica", "bold"); doc.setTextColor(167, 64, 47);
+        doc.text("Alertas de vencimiento (" + alertItems.length + ")", 14, cursorY);
+        doc.setTextColor(0); doc.setFont("helvetica", "normal");
+        doc.autoTable({
+          startY: cursorY + 4, head: [["Código", "Producto", "Vencimiento"]], body: alertBody,
+          styles: { font: "helvetica", fontSize: 9, cellPadding: 3 },
+          headStyles: { fillColor: [167, 64, 47], textColor: 255 },
+          didParseCell: function (data) { colorCellByStatus(data, alertStatuses); },
+          margin: { top: 20 }
+        });
+        cursorY = doc.lastAutoTable.finalY + 14;
+      }
+
+      var statuses = items.map(function (p) { return expiryState(p.expiry); });
+      var totalUnits = 0;
+      var body = items.map(function (p) {
+        totalUnits += (p.gondolaQty || 0);
+        var dep = (p.depositoQty === undefined || p.depositoQty === null) ? "-" : String(p.depositoQty);
+        return [pdfText(p.barcode), pdfText(p.name), pdfText(SECTOR_LABEL[p.sector] || "-"), String(p.gondolaQty || 0), dep, pdfText(expiryCellText(p))];
+      });
       doc.autoTable({
-        startY: cursorY + 4, head: [["Código", "Producto", "Vencimiento"]], body: alertBody,
+        startY: cursorY, head: [["Código", "Producto", "Sector", "Góndola", "Depósito", "Vencimiento"]],
+        body: body.length ? body : [["", "Sin productos registrados", "", "", "", ""]],
         styles: { font: "helvetica", fontSize: 9, cellPadding: 3 },
-        headStyles: { fillColor: [167, 64, 47], textColor: 255 },
-        didParseCell: function (data) { colorCellByStatus(data, alertStatuses); },
+        headStyles: { fillColor: [43, 78, 168], textColor: 255 },
+        columnStyles: { 3: { halign: "right" }, 4: { halign: "right" } },
+        didParseCell: function (data) { colorCellByStatus(data, statuses); },
         margin: { top: 20 }
       });
-      cursorY = doc.lastAutoTable.finalY + 14;
-    }
+      cursorY = doc.lastAutoTable.finalY + 10;
+      doc.setFontSize(10); doc.setFont("helvetica", "bold");
+      doc.text("Total: " + items.length + " productos, " + totalUnits + " unidades en góndola", 14, cursorY);
 
-    var statuses = items.map(function (p) { return expiryState(p.expiry); });
-    var totalUnits = 0;
-    var body = items.map(function (p) {
-      totalUnits += (p.gondolaQty || 0);
-      var dep = (p.depositoQty === undefined || p.depositoQty === null) ? "—" : String(p.depositoQty);
-      return [p.barcode, p.name || "", SECTOR_LABEL[p.sector] || "—", String(p.gondolaQty || 0), dep, expiryCellText(p)];
-    });
-    doc.autoTable({
-      startY: cursorY, head: [["Código", "Producto", "Sector", "Góndola", "Depósito", "Vencimiento"]], body: body,
-      styles: { font: "helvetica", fontSize: 9, cellPadding: 3 },
-      headStyles: { fillColor: [43, 78, 168], textColor: 255 },
-      columnStyles: { 3: { halign: "right" }, 4: { halign: "right" } },
-      didParseCell: function (data) { colorCellByStatus(data, statuses); },
-      margin: { top: 20 }
-    });
-    cursorY = doc.lastAutoTable.finalY + 10;
-    doc.setFontSize(10); doc.setFont(undefined, "bold");
-    doc.text("Total: " + items.length + " productos, " + totalUnits + " unidades en góndola", 14, cursorY);
+      var filename = "gondola-" + new Date().toISOString().slice(0, 10) + ".pdf";
+      var blob = doc.output("blob");
 
-    var blob = doc.output("blob");
-    var filename = "gondola-" + new Date().toISOString().slice(0, 10) + ".pdf";
-    var downloads = null;
-    try { downloads = await claude.use("downloads"); } catch (e) { downloads = null; }
-    if (downloads) {
-      try { await downloads.save({ filename: filename, data: blob }); toast("PDF listo para guardar"); return; }
-      catch (e) { console.error("downloads.save failed", e); }
+      // Dentro de Claude hay un servicio de descargas; afuera usamos la descarga normal del navegador.
+      var downloads = null;
+      try { if (typeof claude !== "undefined") downloads = await claude.use("downloads"); } catch (e) { downloads = null; }
+      if (downloads) {
+        try { await downloads.save({ filename: filename, data: blob }); toast("PDF listo para guardar"); return; }
+        catch (e) { console.error("downloads.save failed", e); }
+      }
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a"); a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      toast("PDF descargado");
+    } catch (err) {
+      console.error("PDF error", err);
+      toast("No se pudo generar el PDF: " + (err && err.message ? err.message : err));
     }
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement("a"); a.href = url; a.download = filename;
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
   }
   document.getElementById("btn-pdf").addEventListener("click", downloadPdf);
 
@@ -661,7 +678,7 @@
     return parts.map(function (chunk, idx) { return "DQ::" + id + "::" + idx + "::" + total + "::" + chunk; });
   }
   function makeQrObject(text) {
-    // probamos tamaños crecientes hasta que entren los datos (compatible con versiones viejas de la librería)
+    // probamos tamaños crecientes hasta que entren los datos
     for (var tn = 1; tn <= 40; tn++) {
       try {
         var qr = qrcode(tn, "M");
@@ -786,7 +803,7 @@
       var existing = products[p.barcode] || {};
       var next;
       if (mode === "deposito") {
-        // solo actualiza/crea la referencia de cantidad en depósito, sin pisar precio ni cantidad de góndola
+        // solo actualiza/crea la referencia de cantidad en depósito, sin pisar la cantidad de góndola
         next = Object.assign({ barcode: p.barcode, name: existing.name || p.name, sector: existing.sector || "", gondolaQty: existing.gondolaQty || 0 },
           existing, { depositoQty: p.depositoQty, expiry: existing.expiry || p.expiry || null, updatedAt: Date.now() });
       } else {
@@ -846,20 +863,36 @@
   document.getElementById("share-close").addEventListener("click", closeShareModal);
   document.getElementById("share-modal-backdrop").addEventListener("click", function (e) { if (e.target === this) closeShareModal(); });
 
-  // ---------- splash ----------
+  // ---------- pantalla de bienvenida con barra de carga ----------
+  var splashHidden = false, splashBarTimer = null;
+  function startSplashBar() {
+    var bar = document.getElementById("splash-bar-fill"), p = 0;
+    if (!bar) return;
+    splashBarTimer = setInterval(function () { p = Math.min(p + 2, 95); bar.style.width = p + "%"; }, 50);
+  }
   function hideSplash() {
+    if (splashHidden) return;
+    splashHidden = true;
     var el = document.getElementById("splash");
-    var elapsed = Date.now() - splashShownAt;
-    var minDelay = Math.max(0, 650 - elapsed);
-    setTimeout(function () { el.classList.add("hide"); setTimeout(function () { el.remove(); }, 450); }, minDelay);
+    if (!el) return;
+    var wait = Math.max(0, SPLASH_MIN - (Date.now() - splashShownAt));
+    setTimeout(function () {
+      clearInterval(splashBarTimer);
+      var bar = document.getElementById("splash-bar-fill");
+      if (bar) bar.style.width = "100%";
+      setTimeout(function () {
+        el.classList.add("hide");
+        setTimeout(function () { el.remove(); }, 450);
+      }, 300);
+    }, wait);
   }
 
   // ---------- init ----------
+  startSplashBar();
   loadAlertDays();
   loadLocal();
   render();
-  initDb();
-  initLogo();
+  initDb().then(initLogo);
   if (document.readyState === "complete") hideSplash(); else window.addEventListener("load", hideSplash);
-  setTimeout(hideSplash, 2500);
+  setTimeout(hideSplash, 5000); // por si "load" tarda demasiado
 })();

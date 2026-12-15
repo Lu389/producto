@@ -1,4 +1,4 @@
-/* qrcode-generator (Kazuhiko Arase, MIT license) - incluido en el archivo para no depender de una red externa */
+/* qrcode-generator (Kazuhiko Arase, MIT) */
 //---------------------------------------------------------------------
 //
 // QR Code Generator for JavaScript
