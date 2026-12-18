@@ -44,7 +44,6 @@
   --blue: #155bff; --blue-deep: #A9C0F2; --purple: #B6A6EE; --purple-light: #8E7FC4;
   --amber-deep: #E6A75C; --red: #E08871; --green: #7CAE8D; --pink: #E58BA9; --muted: #A2A1C2;
 }
-
 * { box-sizing: border-box; }
 html { scroll-padding-top: env(safe-area-inset-top, 0px); }
 html, body { height: 100%; }
@@ -64,8 +63,6 @@ header.topnav {
   border-bottom: 2px solid var(--ink);
 }
 .nav-row { display: flex; align-items: center; gap: 6px; }
-.nav-logo { display: none; width: 26px; height: 26px; object-fit: contain; border: 1px solid var(--line); background: #fff; flex: none; }
-.nav-logo.set { display: block; }
 .nav-spacer { flex: 1; }
 .nav-icon-btn {
   width: 34px; height: 34px; flex: none;
@@ -332,13 +329,6 @@ header.topnav {
 }
 .qty-ctrl.big .q { min-width: 36px; text-align: center; font-family: "IBM Plex Mono", monospace; font-weight: 700; font-size: 1.2rem; }
 
-/* logo */
-.brand-row { display: flex; align-items: center; gap: 10px; }
-#brand-logo { display: none; width: 30px; height: 30px; object-fit: contain; border: 1px solid var(--line); background: #fff; flex: none; }
-#brand-logo.set { display: block; }
-.logo-modal-preview { width: 100%; max-height: 120px; object-fit: contain; border: 1px dashed var(--line-strong); padding: 10px; margin-top: 10px; display: none; background: #fff; }
-.logo-modal-preview.set { display: block; }
-.modal input[type="file"] { width: 100%; padding: 10px 0; border: none; background: transparent; font-size: 0.85rem; }
 
 /* compartir QR */
 .share-modal .modal { max-width: 640px; margin: 0 auto; }
@@ -417,3 +407,36 @@ header.topnav {
 .splash-bar { width: min(280px, 70vw); height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; }
 #splash-bar-fill { width: 0; height: 100%; background: var(--blue); border-radius: 99px; transition: width 0.2s ease; }
 .splash-text { font-family: "IBM Plex Mono", monospace; font-size: 0.82rem; color: var(--muted); letter-spacing: 0.02em; }
+
+/* barra de usuario */
+.user-bar { display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 0.78rem; }
+.user-bar.show { display: flex; }
+.user-name { font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.user-switch { flex: none; padding: 5px 10px; border: 1px solid var(--line-strong); background: var(--paper-raised); color: var(--ink); font-family: inherit; font-size: 0.74rem; font-weight: 600; cursor: pointer; }
+
+/* pantalla de ingreso (nombre + sector) */
+#login { position: fixed; inset: 0; z-index: 900; background: var(--paper); display: flex; align-items: center; justify-content: center; padding: 20px; overflow-y: auto; }
+#login.hide { display: none; }
+.login-card { width: 100%; max-width: 380px; background: var(--paper-raised); border: 1px solid var(--line-strong); border-top: 3px solid var(--ink); padding: 22px 20px; }
+.login-card h2 { margin: 0 0 4px; font-size: 1.2rem; }
+.login-sub { font-size: 0.8rem; color: var(--muted); margin-bottom: 14px; }
+.login-card label { display: block; font-size: 0.75rem; color: var(--muted); margin: 10px 0 4px; }
+.login-card input, .login-card select { width: 100%; padding: 12px; border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); font-family: inherit; font-size: 1rem; }
+.login-error { min-height: 18px; font-size: 0.78rem; color: var(--red); margin-top: 8px; }
+.login-btn { width: 100%; padding: 14px; border: none; background: var(--ink); color: var(--paper); font-family: inherit; font-weight: 700; font-size: 0.95rem; cursor: pointer; margin-top: 6px; }
+
+/* elegir sector (imprimir / PDF) */
+.picker-list { display: flex; flex-direction: column; gap: 6px; }
+.picker-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); font-family: inherit; font-size: 0.9rem; font-weight: 600; cursor: pointer; text-align: left; }
+.picker-row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ink); }
+.picker-row.comida .dot { background: var(--green); }
+.picker-row.bebida .dot { background: var(--blue); }
+.picker-row.limpieza .dot { background: var(--purple); }
+.picker-row.fiambreria .dot { background: var(--pink); }
+.picker-row .t { flex: 1; }
+.picker-row .cnt { font-family: "IBM Plex Mono", monospace; font-size: 0.74rem; font-weight: 500; color: var(--muted); }
+.picker-row.active { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.picker-row.active .cnt { color: var(--paper); opacity: 0.75; }
+.picker-row.active .dot { box-shadow: 0 0 0 2px var(--paper); }
+.share-sector-label { margin-top: 0 !important; }
+

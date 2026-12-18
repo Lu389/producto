@@ -22,15 +22,34 @@
   <div class="splash-text">Cargando góndola...</div>
 </div>
 
+<div id="login">
+  <div class="login-card">
+    <h2>¿Quién va a usar la app?</h2>
+    <div class="login-sub">Poné tu nombre y elegí tu sector para empezar</div>
+    <label for="login-name">Tu nombre</label>
+    <input type="text" id="login-name" placeholder="Ej: Juan" autocomplete="off" maxlength="30">
+    <label for="login-sector">Tu sector</label>
+    <select id="login-sector">
+      <option value="" disabled selected>Elegí un sector</option>
+      <option value="comida">Comida</option>
+      <option value="bebida">Bebida</option>
+      <option value="limpieza">Limpieza</option>
+      <option value="fiambreria">Fiambrería</option>
+      <option value="todos">Todos los sectores</option>
+    </select>
+    <div class="login-error" id="login-error"></div>
+    <button class="login-btn" id="login-btn">Entrar</button>
+  </div>
+</div>
+
 <div class="wrap">
   <header class="topnav">
     <div class="nav-row">
-      <img id="brand-logo" class="nav-logo" alt="Logo">
       <h1 class="nav-title">Control </h1>
       <div class="nav-spacer"></div>
       <button class="nav-icon-btn only-wide" id="nav-search-btn" aria-label="Buscar">🔍</button>
       <button class="nav-icon-btn only-wide" id="btn-share" aria-label="Compartir por QR"><i class="ti ti-truck-delivery"></i></button>
-      <button class="nav-icon-btn only-wide" id="btn-logo" aria-label="Logo">🖼</button>
+      <button class="nav-icon-btn" id="btn-sound" aria-label="Alarma de vencimientos">🔔</button>
       <div class="nav-clock-wrap">
         <div class="nav-clock mono" id="nav-clock">--:--</div>
         <div class="nav-sync" id="synctag">local</div>
@@ -41,6 +60,10 @@
 	<path d="M4 12l16 0" />
 	<path d="M4 18l16 0" />
 </svg></button>
+    </div>
+    <div class="user-bar" id="user-bar">
+      <span class="user-name" id="user-name"></span>
+      <button class="user-switch" id="btn-switch-user">Cambiar</button>
     </div>
     <div class="nav-search-row" id="nav-search-row">
       <input type="text" id="search" placeholder="Buscar por nombre o código...">
@@ -54,7 +77,6 @@
 	<path d="M21 21l-6 -6" />
 </svg>Buscar</button>
         <button class="nav-menu-action" id="menu-qr-btn"><span><i class="ti ti-truck-delivery"></i></span>Compartir QR</button>
-        <button class="nav-menu-action" id="menu-logo-btn"><span>🖼</span>Logo</button>
         <button class="nav-menu-action" id="menu-print-btn"><span>🖨</span>Imprimir</button>
         <button class="nav-menu-action" id="menu-pdf-btn"><span>⬇</span>Descargar PDF</button>
       </div>
@@ -206,21 +228,6 @@
   </div>
 </div>
 
-<!-- logo -->
-<div class="modal-backdrop" id="logo-modal-backdrop">
-  <div class="modal">
-    <h2>Logo de la empresa</h2>
-    <div class="code mono">Se usa en el encabezado, al imprimir y en el PDF</div>
-    <label for="logo-file">Elegí una imagen (PNG o JPG)</label>
-    <input type="file" id="logo-file" accept="image/png,image/jpeg">
-    <img class="logo-modal-preview" id="logo-preview" alt="Vista previa del logo">
-    <div class="modal-actions">
-      <button class="btn-ghost" id="logo-remove">Quitar logo</button>
-      <button class="btn-primary" id="logo-cancel">Cerrar</button>
-    </div>
-  </div>
-</div>
-
 <!-- compartir por QR -->
 <div class="modal-backdrop share-modal" id="share-modal-backdrop">
   <div class="modal">
@@ -233,6 +240,14 @@
     </div>
 
     <div class="share-pane active" id="pane-send">
+      <label for="share-sector" class="share-sector-label">Sector que querés enviar</label>
+      <select id="share-sector">
+        <option value="todos">Todos los sectores</option>
+        <option value="comida">Comida</option>
+        <option value="bebida">Bebida</option>
+        <option value="limpieza">Limpieza</option>
+        <option value="fiambreria">Fiambrería</option>
+      </select>
       <div class="qr-stage">
         <div class="qr-canvas-wrap"><img id="qr-canvas" alt="Código QR" width="240" height="240"></div>
         <div class="qr-progress" id="qr-progress">Generá el código para empezar</div>
@@ -258,6 +273,19 @@
 
     <div class="modal-actions">
       <button class="btn-ghost" id="share-close">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- elegir sector (imprimir / PDF) -->
+<div class="modal-backdrop" id="picker-backdrop">
+  <div class="modal">
+    <h2 id="picker-title">Elegí el sector</h2>
+    <div class="code mono" id="picker-sub"></div>
+    <div class="picker-list" id="picker-list"></div>
+    <div class="modal-actions">
+      <button class="btn-ghost" id="picker-cancel">Cancelar</button>
+      <button class="btn-primary" id="picker-ok">Continuar</button>
     </div>
   </div>
 </div>

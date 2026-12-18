@@ -13,12 +13,23 @@
   var lastScanTime = 0;
   var expiryFilter = "todos";
   var alertDays = 30;
-  var logoDataUrl = null;
+  var currentUser = null;   // {name, sector}
+  var soundOn = true;
+  var audioCtx = null;
+  var alarmed = {};         // barcode -> último estado avisado
+  var fileAudioEl = null;
+
+  // ===== SONIDO DE LA ALARMA (solo se cambia desde acá) =====
+  // Opciones: "clasica", "sirena", "campana", "suave", "rapida"
+  // o el id de un audio tuyo que agregues en la lista ALARM_SOUNDS más abajo.
+  var ALARM_SOUND = "clasica";
+  var alarmSound = ALARM_SOUND;
   var splashShownAt = Date.now();
   var SPLASH_MIN = 2500; // tiempo mínimo de la pantalla de bienvenida (ms)
 
   var LOCAL_KEY = "control-gondola:data";
-  var LOGO_KEY = "control-gondola:logo";
+  var USER_KEY = "control-gondola:user";
+  var SOUND_KEY = "control-gondola:sound";
   var DAYS_KEY = "control-gondola:alertdays";
 
   // ---------- helpers ----------
@@ -159,7 +170,6 @@
   });
   document.getElementById("menu-search-btn").addEventListener("click", function () { closeNavMenu(); toggleSearch(); });
   document.getElementById("menu-qr-btn").addEventListener("click", function () { closeNavMenu(); document.getElementById("btn-share").click(); });
-  document.getElementById("menu-logo-btn").addEventListener("click", function () { closeNavMenu(); document.getElementById("btn-logo").click(); });
   document.getElementById("menu-print-btn").addEventListener("click", function () { closeNavMenu(); document.getElementById("btn-print").click(); });
   document.getElementById("menu-pdf-btn").addEventListener("click", function () { closeNavMenu(); document.getElementById("btn-pdf").click(); });
 
@@ -250,6 +260,7 @@
 
       list.appendChild(row);
     });
+    checkAlarm(false);
   }
 
   // ---------- persistence ----------
@@ -434,53 +445,6 @@
   document.getElementById("manual-code").addEventListener("keydown", function (e) { if (e.key === "Enter") document.getElementById("btn-manual").click(); });
   document.getElementById("search").addEventListener("input", render);
 
-  // ---------- logo ----------
-  function saveLogoLocal() {
-    try { if (logoDataUrl) localStorage.setItem(LOGO_KEY, logoDataUrl); else localStorage.removeItem(LOGO_KEY); } catch (e) {}
-  }
-  function loadLogoLocal() { try { return localStorage.getItem(LOGO_KEY); } catch (e) { return null; } }
-  function applyLogo() {
-    var img = document.getElementById("brand-logo"), preview = document.getElementById("logo-preview");
-    if (logoDataUrl) {
-      img.src = logoDataUrl; img.classList.add("set");
-      preview.src = logoDataUrl; preview.classList.add("set");
-    } else {
-      img.classList.remove("set"); img.removeAttribute("src");
-      preview.classList.remove("set"); preview.removeAttribute("src");
-    }
-  }
-  function setLogo(dataUrl) {
-    logoDataUrl = dataUrl; applyLogo(); saveLogoLocal();
-    if (db) db.doc("settings/logo").set({ dataUrl: dataUrl, updatedAt: Date.now() }).catch(function (e) { console.error("logo db save failed", e); });
-  }
-  async function initLogo() {
-    var local = loadLogoLocal();
-    if (local) { logoDataUrl = local; applyLogo(); }
-    if (db) {
-      try {
-        db.doc("settings/logo").onSnapshot(function (doc) {
-          var data = doc && doc.data ? doc.data() : doc;
-          if (data && data.dataUrl && data.dataUrl !== logoDataUrl) { logoDataUrl = data.dataUrl; applyLogo(); saveLogoLocal(); }
-        });
-      } catch (e) {}
-    }
-  }
-  document.getElementById("btn-logo").addEventListener("click", function () { document.getElementById("logo-modal-backdrop").classList.add("active"); });
-  document.getElementById("logo-cancel").addEventListener("click", function () { document.getElementById("logo-modal-backdrop").classList.remove("active"); });
-  document.getElementById("logo-modal-backdrop").addEventListener("click", function (e) { if (e.target === this) this.classList.remove("active"); });
-  document.getElementById("logo-remove").addEventListener("click", function () {
-    setLogo(null); document.getElementById("logo-file").value = ""; toast("Logo quitado");
-  });
-  document.getElementById("logo-file").addEventListener("change", function (e) {
-    var file = e.target.files && e.target.files[0];
-    if (!file) return;
-    if (file.size > 1.5 * 1024 * 1024) { toast("La imagen es muy pesada, probá con una de menos de 1.5 MB"); return; }
-    var reader = new FileReader();
-    reader.onload = function () { setLogo(reader.result); toast("Logo actualizado"); };
-    reader.onerror = function () { toast("No se pudo leer la imagen"); };
-    reader.readAsDataURL(file);
-  });
-
   // ---------- impresión / pdf ----------
   function fechaHoy() {
     return new Date().toLocaleString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -503,9 +467,15 @@
       .replace(/[‘’]/g, "'")
       .replace(/[^\x20-\x7E\u00A0-\u00FF]/g, "");
   }
-
-  function sortedProducts() {
-    var items = Object.keys(products).map(function (k) { return products[k]; });
+  function sectorTitle(sector) {
+    return (!sector || sector === "todos") ? "Todos los sectores" : (SECTOR_LABEL[sector] || sector);
+  }
+  function sectorItems(sector) {
+    return Object.keys(products).map(function (k) { return products[k]; })
+      .filter(function (p) { return !sector || sector === "todos" || p.sector === sector; });
+  }
+  function sortedProducts(sector) {
+    var items = sectorItems(sector);
     items.sort(function (a, b) {
       var da = daysUntil(a.expiry), dbb = daysUntil(b.expiry);
       if (da !== null && dbb !== null && da !== dbb) return da - dbb;
@@ -516,8 +486,7 @@
     return items;
   }
 
-  function buildAlertsSectionHtml() {
-    var all = Object.keys(products).map(function (k) { return products[k]; });
+  function buildAlertsSectionHtml(all) {
     var vencidos = all.filter(function (p) { return expiryState(p.expiry) === "vencido"; });
     var proximos = all.filter(function (p) { return expiryState(p.expiry) === "proximo"; });
     if (!vencidos.length && !proximos.length) return "";
@@ -530,8 +499,8 @@
       rowsFor(vencidos) + rowsFor(proximos) + "</tbody></table>";
   }
 
-  function buildPrintReport() {
-    var items = sortedProducts();
+  function buildPrintReport(sector) {
+    var items = sortedProducts(sector);
     var totalUnits = 0;
     var rows = items.map(function (p) {
       totalUnits += (p.gondolaQty || 0);
@@ -540,49 +509,34 @@
         (SECTOR_LABEL[p.sector] || "—") + "</td><td>" + (p.gondolaQty || 0) + "</td><td>" + dep + "</td><td>" + expiryCellText(p) + "</td></tr>";
     }).join("");
 
-    var logoHtml = logoDataUrl ? '<img class="print-logo" src="' + logoDataUrl + '" alt="Logo">' : "";
     document.getElementById("print-report").innerHTML =
-      '<div class="print-head">' + logoHtml + "<h1>Control de góndola</h1></div>" +
-      '<div class="meta">Generado: ' + fechaHoy() + " &middot; alerta de vencimiento: " + alertDays + " días</div>" +
-      buildAlertsSectionHtml() +
+      '<div class="print-head"><h1>Control de góndola</h1></div>' +
+      '<div class="meta">Sector: <b>' + escapeHtml(sectorTitle(sector)) + "</b>" +
+        (currentUser ? " &middot; Responsable: <b>" + escapeHtml(currentUser.name) + "</b>" : "") +
+        " &middot; Generado: " + fechaHoy() + " &middot; alerta de vencimiento: " + alertDays + " días</div>" +
+      buildAlertsSectionHtml(items) +
       "<table><thead><tr><th>Código</th><th>Producto</th><th>Sector</th><th>Góndola</th><th>Depósito</th><th>Vencimiento</th></tr></thead>" +
       "<tbody>" + (rows || '<tr><td colspan="6">Sin productos registrados.</td></tr>') + "</tbody></table>" +
       '<div class="grand-total">Total: ' + items.length + " productos &middot; " + totalUnits + " unidades en góndola</div>";
   }
   document.getElementById("btn-print").addEventListener("click", function () {
-    buildPrintReport(); setTimeout(function () { window.print(); }, 50);
+    openSectorPicker("Imprimir", "Elegí qué sector querés imprimir", function (sector) {
+      buildPrintReport(sector); setTimeout(function () { window.print(); }, 50);
+    });
   });
 
-  function imageFormat(dataUrl) { return /^data:image\/png/i.test(dataUrl) ? "PNG" : "JPEG"; }
-  function loadImageSize(dataUrl) {
-    return new Promise(function (resolve, reject) {
-      var img = new Image();
-      img.onload = function () { resolve({ width: img.naturalWidth, height: img.naturalHeight }); };
-      img.onerror = reject; img.src = dataUrl;
-    });
-  }
-
-  async function downloadPdf() {
+  async function downloadPdf(sector) {
     if (!window.jspdf || !window.jspdf.jsPDF) { toast("No se pudo cargar el generador de PDF. Revisá la conexión y recargá."); return; }
     try {
-      var items = sortedProducts();
+      var items = sortedProducts(sector);
       var doc = new window.jspdf.jsPDF();
       if (typeof doc.autoTable !== "function") { toast("No se pudo cargar la tabla del PDF. Revisá la conexión y recargá."); return; }
-      var titleX = 14, titleY = 18, cursorY = 32;
+      var cursorY = 38;
 
-      if (logoDataUrl) {
-        try {
-          var size = await loadImageSize(logoDataUrl);
-          var maxW = 26, maxH = 16, scale = Math.min(maxW / size.width, maxH / size.height);
-          var w = size.width * scale, h = size.height * scale;
-          doc.addImage(logoDataUrl, imageFormat(logoDataUrl), 14, 10, w, h);
-          titleX = 14 + w + 8; titleY = 10 + h / 2 + 3; cursorY = Math.max(32, 10 + h + 10);
-        } catch (e) { console.error("logo render failed", e); }
-      }
-
-      doc.setFont("helvetica", "bold"); doc.setFontSize(16); doc.text("Control de góndola", titleX, titleY);
+      doc.setFont("helvetica", "bold"); doc.setFontSize(16); doc.text("Control de góndola", 14, 18);
       doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(110);
-      doc.text(pdfText("Generado: " + fechaHoy() + "  |  alerta: " + alertDays + " días"), titleX, titleY + 7);
+      doc.text(pdfText("Sector: " + sectorTitle(sector) + (currentUser ? "  |  Responsable: " + currentUser.name : "")), 14, 25);
+      doc.text(pdfText("Generado: " + fechaHoy() + "  |  alerta: " + alertDays + " días"), 14, 31);
       doc.setTextColor(0);
 
       var colorCellByStatus = function (data, statuses) {
@@ -632,7 +586,7 @@
       doc.setFontSize(10); doc.setFont("helvetica", "bold");
       doc.text("Total: " + items.length + " productos, " + totalUnits + " unidades en góndola", 14, cursorY);
 
-      var filename = "gondola-" + new Date().toISOString().slice(0, 10) + ".pdf";
+      var filename = "gondola-" + (sector && sector !== "todos" ? sector : "todos") + "-" + new Date().toISOString().slice(0, 10) + ".pdf";
       var blob = doc.output("blob");
 
       // Dentro de Claude hay un servicio de descargas; afuera usamos la descarga normal del navegador.
@@ -652,7 +606,9 @@
       toast("No se pudo generar el PDF: " + (err && err.message ? err.message : err));
     }
   }
-  document.getElementById("btn-pdf").addEventListener("click", downloadPdf);
+  document.getElementById("btn-pdf").addEventListener("click", function () {
+    openSectorPicker("Descargar PDF", "Elegí de qué sector querés el PDF", downloadPdf);
+  });
 
   // ---------- compartir por QR ----------
   var QR_CHUNK_SIZE = 320;
@@ -661,12 +617,13 @@
 
   function randomId() { return Math.random().toString(36).slice(2, 6).toUpperCase(); }
 
+  function shareSector() { var el = document.getElementById("share-sector"); return el ? el.value : "todos"; }
   function buildTransferPayload() {
-    var items = Object.keys(products).map(function (k) {
-      var p = products[k];
+    var sector = shareSector();
+    var items = sectorItems(sector).map(function (p) {
       return [p.barcode, p.name || "", p.sector || "", p.gondolaQty || 0, p.depositoQty === undefined ? null : p.depositoQty, p.expiry || ""];
     });
-    return JSON.stringify({ t: "gondola-transfer", v: 1, ts: Date.now(), items: items });
+    return JSON.stringify({ t: "gondola-transfer", v: 1, ts: Date.now(), s: sector, items: items });
   }
   function buildQrChunks() {
     var json = buildTransferPayload();
@@ -708,6 +665,14 @@
   }
   function qrAdvance() { qrIndex = (qrIndex + 1) % qrChunks.length; renderQrFrame(); }
   function startQrSlideshow() {
+    clearInterval(qrTimer);
+    if (sectorItems(shareSector()).length === 0) {
+      qrChunks = [];
+      document.getElementById("qr-canvas").removeAttribute("src");
+      document.getElementById("qr-progress").textContent = "No hay productos en este sector para enviar.";
+      document.getElementById("qr-controls").style.display = "none";
+      return;
+    }
     qrChunks = buildQrChunks(); qrIndex = 0; qrPlaying = true; renderQrFrame();
     document.getElementById("qr-controls").style.display = qrChunks.length > 1 ? "flex" : "none";
     document.getElementById("qr-playpause").textContent = "Pausar";
@@ -760,6 +725,7 @@
 
     var isDeposito = payload.t === "deposito-transfer";
     var isGondola = payload.t === "gondola-transfer";
+    var scope = (payload.s && payload.s !== "todos") ? payload.s : null; // sector enviado (si no es todos)
     if (!isDeposito && !isGondola) { toast("El código recibido no es de esta app"); resetRecvState(); return; }
 
     var incoming = payload.items.map(function (arr) {
@@ -777,7 +743,7 @@
     var summary = document.getElementById("recv-summary");
     summary.style.display = "block";
     summary.innerHTML =
-      "<div>Se recibió " + (isDeposito ? "stock del <b>depósito</b>" : "información de <b>góndola</b>") +
+      "<div>Se recibió " + (isDeposito ? "stock del <b>depósito</b>" : "información de <b>góndola</b>" + (scope ? " del sector <b>" + (SECTOR_LABEL[scope] || scope) + "</b>" : "")) +
       " de <b>" + incoming.length + "</b> productos (<b>" + nuevos + "</b> nuevos, <b>" + existentes + "</b> ya existentes).</div>" +
       '<div class="recv-actions">' +
         (isDeposito
@@ -788,17 +754,27 @@
     if (isDeposito) {
       document.getElementById("recv-apply").addEventListener("click", function () { applyIncoming(incoming, "deposito"); });
     } else {
-      document.getElementById("recv-merge").addEventListener("click", function () { applyIncoming(incoming, "merge"); });
+      document.getElementById("recv-merge").addEventListener("click", function () { applyIncoming(incoming, "merge", scope); });
       document.getElementById("recv-replace").addEventListener("click", function () {
-        if (confirm("Esto va a borrar todo lo que tenés registrado acá y lo va a reemplazar por lo recibido. ¿Continuar?")) {
-          applyIncoming(incoming, "replace");
+        var msg = scope
+          ? "Esto va a borrar lo que tenés registrado del sector " + (SECTOR_LABEL[scope] || scope) + " y lo va a reemplazar por lo recibido. ¿Continuar?"
+          : "Esto va a borrar todo lo que tenés registrado acá y lo va a reemplazar por lo recibido. ¿Continuar?";
+        if (confirm(msg)) {
+          applyIncoming(incoming, "replace", scope);
         }
       });
     }
   }
 
-  function applyIncoming(incoming, mode) {
-    if (mode === "replace") products = {};
+  function applyIncoming(incoming, mode, scope) {
+    if (mode === "replace") {
+      Object.keys(products).forEach(function (k) {
+        if (!scope || products[k].sector === scope) {
+          if (db) db.doc("products/" + sanitizeId(k)).delete().catch(function (e) { console.error("db delete failed (replace)", e); });
+          delete products[k];
+        }
+      });
+    }
     incoming.forEach(function (p) {
       var existing = products[p.barcode] || {};
       var next;
@@ -851,9 +827,12 @@
   document.getElementById("tab-recv").addEventListener("click", function () { switchShareTab("recv"); });
   function openShareQR() {
     if (scanning) stopScan();
+    var ss = document.getElementById("share-sector");
+    if (ss) ss.value = (currentUser && currentUser.sector) || "todos";
     document.getElementById("share-modal-backdrop").classList.add("active");
     switchShareTab("send");
   }
+  document.getElementById("share-sector").addEventListener("change", startQrSlideshow);
   document.getElementById("btn-share").addEventListener("click", openShareQR);
   document.getElementById("btn-qr-main").addEventListener("click", openShareQR);
   function closeShareModal() {
@@ -862,6 +841,200 @@
   }
   document.getElementById("share-close").addEventListener("click", closeShareModal);
   document.getElementById("share-modal-backdrop").addEventListener("click", function (e) { if (e.target === this) closeShareModal(); });
+
+  // ---------- ingreso: nombre y sector ----------
+  function focusLogin() {
+    var n = document.getElementById("login-name");
+    if (n && !document.getElementById("login").classList.contains("hide")) n.focus();
+  }
+  function loadUser() {
+    try {
+      var raw = localStorage.getItem(USER_KEY);
+      if (raw) {
+        var u = JSON.parse(raw);
+        if (u && u.name) document.getElementById("login-name").value = u.name;
+        if (u && u.sector) document.getElementById("login-sector").value = u.sector;
+      }
+    } catch (e) {}
+    try { soundOn = localStorage.getItem(SOUND_KEY) !== "off"; } catch (e) {}
+    updateSoundBtn();
+  }
+  function updateUserBar() {
+    var bar = document.getElementById("user-bar");
+    if (!currentUser) { bar.classList.remove("show"); return; }
+    document.getElementById("user-name").textContent = "👤 " + currentUser.name + " · " + sectorTitle(currentUser.sector);
+    bar.classList.add("show");
+  }
+  function submitLogin() {
+    var name = document.getElementById("login-name").value.trim();
+    var sector = document.getElementById("login-sector").value;
+    var err = document.getElementById("login-error");
+    if (!name) { err.textContent = "Escribí tu nombre."; document.getElementById("login-name").focus(); return; }
+    if (!sector) { err.textContent = "Elegí tu sector."; return; }
+    err.textContent = "";
+    unlockAudio(); // el toque en "Entrar" habilita el sonido del navegador
+    currentUser = { name: name, sector: sector };
+    try { localStorage.setItem(USER_KEY, JSON.stringify(currentUser)); } catch (e) {}
+    activeSector = sector;
+    expiryFilter = "todos";
+    document.getElementById("login").classList.add("hide");
+    updateUserBar();
+    alarmed = {};   // al entrar (o cambiar de usuario) se avisa de nuevo
+    render();       // render() dispara la alarma una sola vez
+  }
+  function showLogin() {
+    if (currentUser) {
+      document.getElementById("login-name").value = currentUser.name;
+      document.getElementById("login-sector").value = currentUser.sector;
+    }
+    document.getElementById("login-error").textContent = "";
+    document.getElementById("login").classList.remove("hide");
+    setTimeout(focusLogin, 50);
+  }
+  document.getElementById("login-btn").addEventListener("click", submitLogin);
+  document.getElementById("login-name").addEventListener("keydown", function (e) { if (e.key === "Enter") submitLogin(); });
+  document.getElementById("btn-switch-user").addEventListener("click", showLogin);
+
+  // ---------- alarma de vencimientos ----------
+  function updateSoundBtn() {
+    var b = document.getElementById("btn-sound");
+    b.textContent = soundOn ? "🔔" : "🔕";
+    b.setAttribute("aria-pressed", soundOn ? "true" : "false");
+  }
+  function unlockAudio() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    } catch (e) {}
+  }
+  // ---- Sonidos disponibles ----
+  // Para usar tu propio audio: poné el archivo en una carpeta "audio" junto al index.html,
+  // agregá una línea acá (ejemplo abajo) y poné su id en ALARM_SOUND, arriba de todo:
+  //   { id: "mia", label: "Mi alarma", src: "./audio/alarma.mp3" },
+  var ALARM_SOUNDS = [ 
+    { id: "mio", label:"mi",src:"../audio/clasica.mp3"},
+    { id: "clasica", label: "Clásica" },
+    { id: "sirena",  label: "Sirena" },
+    { id: "campana", label: "Campana" },
+    { id: "suave",   label: "Pitido suave" },
+    { id: "rapida",  label: "Alerta rápida" }
+   
+  ];
+  function getSound(id) {
+    var l = ALARM_SOUNDS;
+    for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i];
+    return null;
+  }
+  function tone(type, f1, start, dur, vol, f2) {
+    var osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f1, start);
+    if (f2) osc.frequency.linearRampToValueAtTime(f2, start + dur);
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.exponentialRampToValueAtTime(vol, start + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    osc.connect(g); g.connect(audioCtx.destination);
+    osc.start(start); osc.stop(start + dur + 0.02);
+  }
+  function playFile(src) {
+    try {
+      if (fileAudioEl) fileAudioEl.pause();
+      fileAudioEl = new Audio(src);
+      var pr = fileAudioEl.play();
+      if (pr && pr.catch) pr.catch(function () {});
+      clearTimeout(playFile._h);
+      playFile._h = setTimeout(function () { try { fileAudioEl.pause(); } catch (e) {} }, 8000); // corta a los 8 s
+    } catch (e) {}
+  }
+  // idOverride: para probar un sonido desde la lista (suena aunque la alarma esté silenciada)
+  function playAlarm(urgent, idOverride) {
+    if (!idOverride && !soundOn) return;
+    var snd = getSound(idOverride || alarmSound) || getSound("clasica");
+    if (snd.src) { playFile(snd.src); return; }
+    if (!audioCtx) return;
+    try {
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      var t0 = audioCtx.currentTime + 0.05, i, n;
+      if (snd.id === "sirena") {
+        n = urgent ? 3 : 2;
+        for (i = 0; i < n; i++) { tone("sawtooth", 600, t0 + i, 0.5, 0.2, 1000); tone("sawtooth", 1000, t0 + i + 0.5, 0.5, 0.2, 600); }
+      } else if (snd.id === "campana") {
+        n = urgent ? 4 : 3;
+        for (i = 0; i < n; i++) { tone("sine", 1318, t0 + i * 0.9, 1.2, 0.35); tone("sine", 1976, t0 + i * 0.9, 0.8, 0.15); }
+      } else if (snd.id === "suave") {
+        n = urgent ? 4 : 3;
+        for (i = 0; i < n; i++) tone("sine", 660, t0 + i * 0.5, 0.35, 0.3);
+      } else if (snd.id === "rapida") {
+        n = urgent ? 10 : 6;
+        for (i = 0; i < n; i++) tone("triangle", 1200, t0 + i * 0.14, 0.09, 0.3);
+      } else { // clásica
+        n = urgent ? 6 : 4;
+        for (i = 0; i < n; i++) tone("square", (i % 2 === 0) ? 988 : 784, t0 + i * 0.3, 0.24, 0.25);
+      }
+    } catch (e) {}
+  }
+  // Avisa cuando hay productos vencidos o por vencer (del sector del usuario)
+  function checkAlarm(force) {
+    if (!currentUser) return;
+    var nuevos = 0, total = 0, hayVencidos = false, seen = {};
+    sectorItems(currentUser.sector).forEach(function (p) {
+      var st = expiryState(p.expiry);
+      if (st === "vencido" || st === "proximo") {
+        total++; seen[p.barcode] = true;
+        if (st === "vencido") hayVencidos = true;
+        if (alarmed[p.barcode] !== st) { nuevos++; alarmed[p.barcode] = st; }
+      }
+    });
+    Object.keys(alarmed).forEach(function (k) { if (!seen[k]) delete alarmed[k]; });
+    if (total > 0 && (nuevos > 0 || force)) {
+      playAlarm(hayVencidos);
+      try { if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 200]); } catch (e) {}
+      toast("⚠ " + total + " producto" + (total > 1 ? "s" : "") + (hayVencidos ? " vencido" + (total > 1 ? "s" : "") + " o por vencer" : " por vencer") + " en " + sectorTitle(currentUser.sector));
+    }
+  }
+  document.getElementById("btn-sound").addEventListener("click", function () {
+    soundOn = !soundOn;
+    try { localStorage.setItem(SOUND_KEY, soundOn ? "on" : "off"); } catch (e) {}
+    updateSoundBtn();
+    if (soundOn) { unlockAudio(); playAlarm(false); toast("Alarma activada"); } else toast("Alarma silenciada");
+  });
+  setInterval(function () { checkAlarm(false); }, 60000); // por si un producto cruza la fecha de aviso
+
+  // ---------- elegir sector (imprimir / PDF) ----------
+  var pickerCb = null, pickerSel = "todos";
+  function renderPicker() {
+    var list = document.getElementById("picker-list");
+    list.innerHTML = "";
+    SECTOR_IDS.forEach(function (id) {
+      var n = sectorItems(id).length;
+      var b = document.createElement("button");
+      b.className = "picker-row " + id + (pickerSel === id ? " active" : "");
+      b.innerHTML = '<span class="dot"></span><span class="t"></span><span class="cnt"></span>';
+      b.querySelector(".t").textContent = sectorTitle(id);
+      b.querySelector(".cnt").textContent = n + (n === 1 ? " producto" : " productos");
+      b.addEventListener("click", function () { pickerSel = id; renderPicker(); });
+      list.appendChild(b);
+    });
+  }
+  function openSectorPicker(title, sub, cb) {
+    pickerCb = cb;
+    pickerSel = (currentUser && currentUser.sector) || "todos";
+    document.getElementById("picker-title").textContent = title;
+    document.getElementById("picker-sub").textContent = sub;
+    renderPicker();
+    document.getElementById("picker-backdrop").classList.add("active");
+  }
+  function closePicker() { document.getElementById("picker-backdrop").classList.remove("active"); pickerCb = null; }
+  document.getElementById("picker-cancel").addEventListener("click", closePicker);
+  document.getElementById("picker-backdrop").addEventListener("click", function (e) { if (e.target === this) closePicker(); });
+  document.getElementById("picker-ok").addEventListener("click", function () {
+    if (sectorItems(pickerSel).length === 0) { toast("No hay productos en ese sector"); return; }
+    var cb = pickerCb, sel = pickerSel;
+    closePicker();
+    if (cb) cb(sel);
+  });
 
   // ---------- pantalla de bienvenida con barra de carga ----------
   var splashHidden = false, splashBarTimer = null;
@@ -883,16 +1056,19 @@
       setTimeout(function () {
         el.classList.add("hide");
         setTimeout(function () { el.remove(); }, 450);
+        setTimeout(focusLogin, 300);
       }, 300);
     }, wait);
   }
 
   // ---------- init ----------
   startSplashBar();
+  try { ["logo", "alarm-sound", "alarm-custom", "alarm-custom-name"].forEach(function (k) { localStorage.removeItem("control-gondola:" + k); }); } catch (e) {}
+  loadUser();
   loadAlertDays();
   loadLocal();
   render();
-  initDb().then(initLogo);
+  initDb();
   if (document.readyState === "complete") hideSplash(); else window.addEventListener("load", hideSplash);
   setTimeout(hideSplash, 5000); // por si "load" tarda demasiado
 })();
